@@ -1,267 +1,132 @@
 #!/bin/bash
 
-# If executed as root via sudo, re-run as the original user so privilege
-# escalation can be managed explicitly within the script.
-if [ "$EUID" -eq 0 ]; then
-    if [ -n "$SUDO_USER" ]; then
-        SCRIPT_PATH=$(readlink -f "$0")
-        exec sudo -u "$SUDO_USER" ORIGINAL_USER="$SUDO_USER" bash "$SCRIPT_PATH" "$@"
-    else
-        echo "Please run this script as a non-root user with sudo privileges."
-        exit 1
-    fi
+# Puts my apps, dev tools and services on a fresh Omarchy install.
+# Omarchy already ships the desktop, the drivers, docker, mise, neovim, tmux
+# and yay, so only what I add on top is listed here. Safe to run again: what is
+# already set up is skipped.
+#
+# Configs live in https://github.com/ProdigyRahul/dotfiles
+
+set -euo pipefail
+
+if (( EUID == 0 )); then
+    echo "Run this as your normal user, not root; it asks for sudo itself." >&2
+    exit 1
 fi
 
-# Get the username of the user who invoked sudo
-REAL_USER=${ORIGINAL_USER:-${SUDO_USER:-$(whoami)}}
-HOME_DIR=$(eval echo ~$REAL_USER)
+if ! command -v omarchy >/dev/null; then
+    echo "This is for Omarchy (https://omarchy.org), which wasn't found here." >&2
+    exit 1
+fi
 
-# Function to print colored output
 print_status() {
     echo -e "\e[1;34m==> $1\e[0m"
 }
 
-# Validate sudo credentials once and keep them alive for the duration of the script
-print_status "Refreshing sudo credentials (you will be prompted once if needed)"
-if ! sudo -v; then
-    echo "Unable to acquire sudo credentials. Ensure your user has sudo access."
-    exit 1
-fi
+PACKAGES=(
+    # Coding agents
+    antigravity-cli
+    claude-code
+    cursor-cli
+    openai-codex
+    openai-codex-desktop
+    opencode
 
-keep_sudo_alive() {
-    while true; do
-        sleep 60
-        sudo -n true 2>/dev/null || break
-    done
-}
+    # Editors and terminal
+    cursor-bin
+    ghostty
+    vim
+    visual-studio-code-bin
+    zed
 
-keep_sudo_alive &
-SUDO_KEEPALIVE_PID=$!
+    # Apps
+    blender
+    gimp
+    inkscape
+    obs-studio
+    slack-desktop
+    spotify
 
-cleanup() {
-    if [ -n "$SUDO_KEEPALIVE_PID" ]; then
-        kill "$SUDO_KEEPALIVE_PID" 2>/dev/null
-        wait "$SUDO_KEEPALIVE_PID" 2>/dev/null
-    fi
-}
+    # Development
+    android-tools
+    github-cli
+    jdk-openjdk
+    lld
+    mold
+    nasm
+    python-pip
+    python-virtualenv
+    rustup
+    xorg-server-xvfb
 
-trap cleanup EXIT INT TERM
+    # Databases (valkey is the Redis replacement)
+    postgresql
+    valkey
 
-export YAY_SUDO="sudo -n"
+    # Virtual machines
+    guestfs-tools
+    libvirt
+    qemu-full
+    swtpm
+    virt-install
+    virt-manager
+    virt-viewer
 
-# Function to check if command was successful
-check_status() {
-    if [ $? -eq 0 ]; then
-        echo -e "\e[1;32m==> Success: $1\e[0m"
-    else
-        echo -e "\e[1;31m==> Error: $1\e[0m"
-        exit 1
-    fi
-}
+    # Command line and network
+    7zip
+    htop
+    tailscale
+    wget
+    yazi
 
-# Function to check if a package is installed
-is_package_installed() {
-    pacman -Qi "$1" >/dev/null 2>&1
-}
+    # Fonts
+    ttf-fira-code
+    ttf-firacode-nerd
+    ttf-hack-nerd
+)
 
-# Function to check if an AUR package is installed
-is_aur_package_installed() {
-    yay -Qi "$1" >/dev/null 2>&1
-}
-
-# Install yay if not already installed
-print_status "Checking/Installing yay AUR helper"
-if ! command -v yay &> /dev/null; then
-    cd /tmp
-    rm -rf yay  # Clean up any existing yay directory
-    git clone https://aur.archlinux.org/yay.git
-    cd yay
-    makepkg -si --noconfirm
-    cd ..
-    rm -rf yay
-    check_status "yay installation"
-else
-    echo "yay is already installed, skipping..."
-fi
-
-# Add system update
-print_status "Updating system packages"
-sudo pacman -Syu --noconfirm
-check_status "System update"
-
-# Install AUR packages as non-root user
-print_status "Installing AUR packages"
 AUR_PACKAGES=(
-    "postman-bin"
-    "google-chrome"
-    "spotify"
-    "nvm"
-    "zoom"
-    "cursor-bin"
-    "windsurf"
-    "visual-studio-code-bin"
-    "extension-manager"
-    "redis"
-    "zed"
-    "zen-browser-bin"
-    
+    zoom
 )
 
-for package in "${AUR_PACKAGES[@]}"; do
-    if ! is_aur_package_installed "$package"; then
-        echo "Installing $package..."
-        yay --sudoloop --noconfirm -S "$package"
-    else
-        echo "$package is already installed, skipping..."
-    fi
-done
-check_status "AUR packages installation"
+print_status "Updating the system"
+omarchy update
 
-# Install official packages
-print_status "Installing official packages"
-OFFICIAL_PACKAGES=(
-    "docker"
-    "docker-compose"
-    "github-cli"
-    "postgresql"
-    "jdk-openjdk"
-    "jdk17-openjdk"
-    "android-tools"
-    "gimp"
-    "blender"
-    "inkscape"
-    "libreoffice-fresh"
-    "obs-studio"
-    "ttf-fira-code"
-    "ttf-firacode-nerd"
-    "ttf-hack-nerd"
-    "python-virtualenv"
-    "redis"
-    "git"
-    "base-devel"        # Essential for development
-    "python-pip"       # Python package manager
-    "cmake"            # Build system
-    "vim"              # Text editor
-    "neovim"           # Modern vim
-    "htop"             # Process viewer
-    "tmux"             # Terminal multiplexer
-    "wget"             # File downloader
-    "curl"             # URL transfer tool
-    "qemu-full"
-    "qemu-img"
-    "libvirt" 
-    "virt-install" 
-    "virt-manager" 
-    "virt-viewer"
-    "edk2-ovmf"
-    "swtpm"
-    "guestfs-tools" 
-    "libosinfo"
-)
+print_status "Installing packages"
+sudo pacman -S --needed --noconfirm "${PACKAGES[@]}"
 
-for package in "${OFFICIAL_PACKAGES[@]}"; do
-    if ! is_package_installed "$package"; then
-        echo "Installing $package..."
-        sudo pacman -S --noconfirm "$package"
-    else
-        echo "$package is already installed, skipping..."
-    fi
-done
-check_status "Official packages installation"
+print_status "Installing AUR packages"
+yay -S --needed --noconfirm "${AUR_PACKAGES[@]}"
 
-# Configure Java environment for the real user (only if not already configured)
-print_status "Checking/Configuring Java environment"
-if ! grep -q "JAVA_17_HOME" "$HOME_DIR/.bashrc"; then
-    cat >> "$HOME_DIR/.bashrc" <<'EOL'
+# mise manages the language runtimes and sets JAVA_HOME itself, in place of nvm.
+print_status "Installing Java 17, Node, pnpm and bun with mise"
+mise use --global java@17 node@latest pnpm@latest bun@latest
 
-# Java configuration
-export JAVA_17_HOME=/usr/lib/jvm/java-17-openjdk
-export JAVA_23_HOME=/usr/lib/jvm/java-23-openjdk
-export JAVA_HOME=$JAVA_17_HOME
-export PATH=$JAVA_HOME/bin:$PATH
-
-use_java17() {
-    export JAVA_HOME=$JAVA_17_HOME
-    export PATH=$(echo $PATH | sed "s|/usr/lib/jvm/[^/]*/bin:|$JAVA_HOME/bin:|")
-    echo "Switched to Java 17"
-    java -version
-}
-
-use_java23() {
-    export JAVA_HOME=$JAVA_23_HOME
-    export PATH=$(echo $PATH | sed "s|/usr/lib/jvm/[^/]*/bin:|$JAVA_HOME/bin:|")
-    echo "Switched to Java 23"
-    java -version
-}
-
-# Android SDK configuration
-export ANDROID_HOME=$HOME/Android/Sdk
-export PATH=$PATH:$ANDROID_HOME/emulator
-export PATH=$PATH:$ANDROID_HOME/platform-tools
-
-# NVM configuration
-export NVM_DIR="$HOME/.nvm"
-[ -s "/usr/share/nvm/init-nvm.sh" ] && \. "/usr/share/nvm/init-nvm.sh"
-EOL
-    check_status "Java and environment configuration"
+print_status "Setting up PostgreSQL"
+if sudo test -s /var/lib/postgres/data/PG_VERSION; then
+    echo "Already initialized, skipping..."
 else
-    echo "Java environment already configured, skipping..."
+    sudo -iu postgres initdb -D /var/lib/postgres/data
 fi
 
-# Configure PostgreSQL if not already initialized
-print_status "Checking/Configuring PostgreSQL"
-if [ ! -d "/var/lib/postgres/data" ] || [ -z "$(ls -A /var/lib/postgres/data)" ]; then
-    sudo -u postgres initdb -D /var/lib/postgres/data
-    sudo systemctl start postgresql
-    sudo systemctl enable postgresql
-    sudo systemctl enable libvirtd.service
-    sudo systemctl start libvirtd.service
+print_status "Enabling services"
+sudo systemctl enable --now postgresql valkey libvirtd tailscaled docker
+
+print_status "Setting up the default VM network"
+sudo virsh net-autostart default
+if ! sudo virsh net-list --name | grep -qx default; then
     sudo virsh net-start default
-    sudo virsh net-autostart default
-    # Set PostgreSQL password
-    print_status "Setting PostgreSQL password"
-    sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD '123456';"
-    check_status "PostgreSQL initialization and password configuration"
+fi
+
+# The docker group is as good as passwordless root, so Omarchy leaves you out
+# of it; I want docker without sudo.
+print_status "Adding $USER to the docker group"
+if id -nG "$USER" | grep -qw docker; then
+    echo "Already in it, skipping..."
 else
-    echo "PostgreSQL already initialized, skipping..."
+    sudo usermod -aG docker "$USER"
 fi
 
-# Configure Redis if not already running
-print_status "Checking/Configuring Redis"
-if ! sudo systemctl is-active --quiet redis; then
-    sudo systemctl start redis
-    sudo systemctl enable redis
-    check_status "Redis service configuration"
-else
-    echo "Redis already running and enabled, skipping..."
-fi
-
-# Configure Docker if not already set up
-print_status "Checking/Configuring Docker service"
-if ! sudo systemctl is-active --quiet docker; then
-    sudo systemctl enable docker
-    sudo systemctl start docker
-fi
-
-# Add user to docker group if not already added
-if ! groups "$REAL_USER" | grep -q docker; then
-    sudo usermod -aG docker "$REAL_USER"
-    check_status "Docker service configuration"
-else
-    echo "User already in docker group, skipping..."
-fi
-
-print_status "Installation completed successfully!"
-echo "Please note: Some changes require a system restart to take effect."
-echo "Script executed by user: $REAL_USER"
-
-# Add restart prompt
-read -p "Would you like to restart the system now? (y/N) " -n 1 -r
-echo
-if [[ $REPLY =~ ^[Yy]$ ]]; then
-    print_status "Restarting system in 5 seconds..."
-    sleep 5
-    sudo reboot
-else
-    echo "Please remember to restart your system later for all changes to take effect."
-fi
+print_status "Done"
+echo "Restart to pick up the docker group and any new kernel."
+echo "Then: 'sudo tailscale up' to join the tailnet, and copy the configs from dotfiles."
